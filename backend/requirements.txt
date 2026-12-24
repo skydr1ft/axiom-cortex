@@ -7,3 +7,5 @@ pydantic-settings
 pytest
 httpx
 psycopg[binary]
+PyJWT
+pwdlib[argon2]

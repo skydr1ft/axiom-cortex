@@ -2,9 +2,11 @@ import uuid
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.database import SessionLocal, get_db
+from app.core.security import create_access_token
 from app.main import app
 from app.models import ConflictGroupMember, Memory, MemoryHistory, MemorySource, User
 from app.models.memory_lifecycle import MemoryStatus
@@ -67,7 +69,22 @@ def _cleanup(db, user: User, memories: list[Memory] | None = None):
 
 
 def _headers(user_id: uuid.UUID) -> dict:
-    return {"X-User-Id": str(user_id)}
+    token, _ = create_access_token(user_id)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def auth_headers():
+    """Bearer headers for a real, active user that is removed afterwards."""
+    db = SessionLocal()
+    user = _make_user(db)
+    db.commit()
+    try:
+        yield _headers(user.id)
+    finally:
+        db.query(User).filter(User.id == user.id).delete()
+        db.commit()
+        db.close()
 
 
 # --------------------------------------------------------------------------
@@ -92,15 +109,14 @@ def test_openapi_list_memories_query_parameters_documented():
     )
 
 
-def test_openapi_x_user_id_header_required_on_all_endpoints():
+def test_openapi_declares_bearer_security_on_all_endpoints():
     schema = app.openapi()
+    assert "HTTPBearer" in schema["components"]["securitySchemes"]
     for route in ALL_MEMORY_ROUTES:
-        params = schema["paths"][route]["get"].get("parameters", [])
-        header_params = [
-            p for p in params if p["name"] == "X-User-Id" and p["in"] == "header"
-        ]
-        assert len(header_params) == 1, f"{route} missing X-User-Id header param"
-        assert header_params[0]["required"] is True
+        security = schema["paths"][route]["get"].get("security", [])
+        assert any("HTTPBearer" in entry for entry in security), (
+            f"{route} does not declare bearer authentication"
+        )
 
 
 def test_openapi_404_response_declared_for_memory_id_endpoints():
@@ -124,62 +140,84 @@ def test_openapi_response_models_referenced():
 
 
 # --------------------------------------------------------------------------
-# CURRENT-USER DEPENDENCY ENFORCEMENT
+# AUTHENTICATION ENFORCEMENT
 # --------------------------------------------------------------------------
 
 
-def test_missing_x_user_id_header_returns_422():
-    response = client.get("/memories")
-    assert response.status_code == 422
+def test_request_without_credentials_returns_401():
+    for route in ALL_MEMORY_ROUTES:
+        path = route.replace("{memory_id}", str(uuid.uuid4()))
+        response = client.get(path)
+        assert response.status_code == 401, f"{route} did not return 401"
+        assert response.headers.get("www-authenticate") == "Bearer"
 
 
-# --------------------------------------------------------------------------
-# PAGINATION UPPER BOUND (gercek eksik kapsam - onceki task'larda yoktu)
-# --------------------------------------------------------------------------
+def test_x_user_id_header_alone_does_not_authenticate():
+    db = SessionLocal()
+    user = None
+    try:
+        user = _make_user(db)
+        db.commit()
+
+        response = client.get("/memories", headers={"X-User-Id": str(user.id)})
+
+        assert response.status_code == 401
+    finally:
+        if user is not None:
+            db.query(User).filter(User.id == user.id).delete()
+            db.commit()
+        db.close()
 
 
-def test_limit_upper_bound_rejected_for_memories_list():
+def test_malformed_bearer_token_returns_401():
     response = client.get(
-        "/memories", params={"limit": 101}, headers=_headers(uuid.uuid4())
+        "/memories", headers={"Authorization": "Bearer not-a-real-token"}
     )
+    assert response.status_code == 401
+
+
+# --------------------------------------------------------------------------
+# PAGINATION UPPER BOUND
+# --------------------------------------------------------------------------
+
+
+def test_limit_upper_bound_rejected_for_memories_list(auth_headers):
+    response = client.get("/memories", params={"limit": 101}, headers=auth_headers)
     assert response.status_code == 422
 
 
-def test_limit_upper_bound_rejected_for_sources():
+def test_limit_upper_bound_rejected_for_sources(auth_headers):
     response = client.get(
         f"/memories/{uuid.uuid4()}/sources",
         params={"limit": 101},
-        headers=_headers(uuid.uuid4()),
+        headers=auth_headers,
     )
     assert response.status_code == 422
 
 
-def test_limit_upper_bound_rejected_for_history():
+def test_limit_upper_bound_rejected_for_history(auth_headers):
     response = client.get(
         f"/memories/{uuid.uuid4()}/history",
         params={"limit": 101},
-        headers=_headers(uuid.uuid4()),
+        headers=auth_headers,
     )
     assert response.status_code == 422
 
 
 # --------------------------------------------------------------------------
-# INVALID CONFIDENCE (gercek eksik kapsam - API seviyesinde yoktu)
+# INVALID CONFIDENCE
 # --------------------------------------------------------------------------
 
 
-def test_invalid_min_confidence_returns_422():
+def test_invalid_min_confidence_returns_422(auth_headers):
     response = client.get(
-        "/memories",
-        params={"min_confidence": -0.5},
-        headers=_headers(uuid.uuid4()),
+        "/memories", params={"min_confidence": -0.5}, headers=auth_headers
     )
     assert response.status_code == 422
 
 
 # --------------------------------------------------------------------------
-# READ-ONLY GARANTISI: FLUSH/ADD (sources/history icin daha once yalnizca
-# commit test edilmisti, TASK 15'te flush/add ayri test edilmemisti)
+# READ-ONLY GUARANTEE: FLUSH/ADD
 # --------------------------------------------------------------------------
 
 

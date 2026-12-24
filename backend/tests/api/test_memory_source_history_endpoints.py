@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
 
 from app.core.database import SessionLocal, get_db
+from app.core.security import create_access_token
 from app.main import app
 from app.models import ConflictGroupMember, Memory, MemoryHistory, MemorySource, User
 from app.models.memory_lifecycle import MemoryStatus
@@ -61,7 +62,8 @@ def _cleanup(db, *users_with_memories: tuple[User, list[Memory]]):
 
 
 def _headers(user: User) -> dict:
-    return {"X-User-Id": str(user.id)}
+    token, _ = create_access_token(user.id)
+    return {"Authorization": f"Bearer {token}"}
 
 
 # --------------------------------------------------------------------------

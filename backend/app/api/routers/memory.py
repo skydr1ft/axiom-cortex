@@ -1,6 +1,6 @@
 """
-Read-only Memory API endpoint'leri (PHASE 1 - TASK 14, genisletildi
-PHASE 1 - TASK 15, kontrat stabilizasyonu PHASE 1 - TASK 16).
+Read-only Memory API endpoint'leri (PHASE 1 - TASK 14/15/16, kimlik
+dogrulama PHASE 2 - TASK 19).
 
 Bu modul, mevcut servis katmanini (memory_retrieval_service,
 memory_query_service, memory_source_service, memory_history_service)
@@ -13,24 +13,14 @@ Bu router:
 - Kendi SQL sorgusu YAZMAZ - tum veritabani erisimi mevcut service
   layer uzerinden yapilir.
 - Kullanici kimligini get_current_user_id (app.api.deps) uzerinden
-  alir - bu GERCEK BIR AUTHENTICATION SISTEMI DEGILDIR, bkz.
-  app/api/deps.py docstring'i. user_id ASLA path veya query
-  parametresinden alinmaz.
+  alir: "Authorization: Bearer <access token>" basligindaki JWT
+  dogrulanir ve token'in isaret ettigi kullanici aktif olmalidir.
+  user_id ASLA path, query veya istek govdesinden alinmaz.
 - /memories/{memory_id}/sources ve /memories/{memory_id}/history
   endpoint'leri, ownership dogrulamasini KENDILERI TEKRARLAMAZ -
   get_memory_sources() ve get_memory_history() zaten icten
   get_memory_by_id() cagirip MemoryNotFound firlatiyor (TASK 8/9),
   bu router yalnizca bu exception'i 404'e cevirir.
-
-PHASE 1 - TASK 16 degisiklikleri (yalnizca kontrat/dokumantasyon,
-davranis DEGISMEDI):
-- limit/offset Query tanimlarina ge/le sinirlari eklendi (MAX_PAGE_SIZE
-  servis sabitinden okunuyor) - gecersiz degerler hala 422 donuyor,
-  yalnizca hangi katmanin reddettigi degisti ve OpenAPI artik dogru
-  siniri belgeliyor.
-- memory_id-tabanli uc endpoint'in route decorator'larina
-  responses={404: ...} eklendi - HTTPException(404) zaten firlatiliyordu,
-  bu yalnizca OpenAPI semasinda ACIKCA belgelenmesini sagliyor.
 """
 
 from __future__ import annotations
@@ -79,7 +69,7 @@ def get_memory_detail(
     Belirli bir Memory kaydini getirir. Yalnizca cagiran kullaniciya
     ait Memory dondurulur; bulunamayan veya baska kullaniciya ait bir
     memory_id icin (aradaki fark aciga cikmadan, ayni sekilde) 404
-    dondurulur.
+    dondurulur. Gecerli bir Bearer token gerekir (yoksa 401).
     """
     try:
         memory = get_memory_by_id(db, user_id, memory_id)

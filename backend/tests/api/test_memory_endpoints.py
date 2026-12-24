@@ -9,6 +9,7 @@ from app.main import app
 from app.models import ConflictGroupMember, Memory, MemoryHistory, MemorySource, User
 from app.models.memory_lifecycle import MemoryStatus
 from app.services.memory_service import create_memory
+from app.core.security import create_access_token
 
 client = TestClient(app)
 
@@ -67,7 +68,8 @@ def _cleanup(db, *users_with_memories: tuple[User, list[Memory]]):
 
 
 def _headers(user: User) -> dict:
-    return {"X-User-Id": str(user.id)}
+    token, _ = create_access_token(user.id)
+    return {"Authorization": f"Bearer {token}"}
 
 
 # --------------------------------------------------------------------------
