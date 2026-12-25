@@ -4,88 +4,89 @@ FastAPI + senkron SQLAlchemy + PostgreSQL + Alembic.
 
 ## Yerel kurulum
 
-Hepsi `backend` klasöründe, sanal ortam aktifken:
+`backend` klasöründe, sanal ortam aktifken:
 
 ```
 pip install -r requirements.txt
-```
-
-### Ortam dosyaları (ikisi de Git'e girmez)
-
-`backend/.env` (geliştirme):
-
-```
-DATABASE_URL=postgresql+psycopg://KULLANICI:SIFRE@localhost:5432/VERITABANI
-AUTH_SECRET_KEY=<en az 32 karakter rastgele>
-```
-
-Anahtar üretmek için (çıktıyı yalnızca `.env`'e yapıştır, kimseyle paylaşma):
-
-```
-python -c "import secrets; print(secrets.token_urlsafe(48))"
-```
-
-Ek ayarlar (isteğe bağlı): `AUTH_ACCESS_TOKEN_TTL_MINUTES` (varsayılan 15, 1-60),
-`AUTH_REFRESH_TOKEN_TTL_DAYS` (varsayılan 14, 1-90).
-
-`AUTH_SECRET_KEY` yoksa ya da 32 karakterden kısaysa uygulama **başlamaz**.
-Güvensiz bir varsayılan yoktur. Şablon için `.env.example`'a bak.
-
-### Veritabanı şeması
-
-```
 alembic upgrade head
+python -m uvicorn app.main:app
 ```
+
+`backend/.env` (Git'e girmez): `DATABASE_URL` ve en az 32 karakter rastgele
+`AUTH_SECRET_KEY`. Anahtar üretmek için:
+`python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+İsteğe bağlı: `AUTH_ACCESS_TOKEN_TTL_MINUTES` (15), `AUTH_REFRESH_TOKEN_TTL_DAYS` (14).
+Şablon: `.env.example`.
 
 ## Kimlik doğrulama
 
-| Endpoint | Açıklama |
-|---|---|
-| `POST /auth/register` | E-posta + şifre (en az 10 karakter). 201 + güvenli profil, tekrar eden e-posta 409. |
-| `POST /auth/login` | `access_token` (JWT, varsayılan 15 dk) ve `refresh_token`. Hatalı giriş her zaman aynı 401. |
-| `POST /auth/refresh` | Refresh token'ı döndürür ve eskisini iptal eder (rotasyon). İptal edilmiş token tekrar kullanılırsa tüm oturum iptal edilir. |
-| `POST /auth/logout` | Verilen refresh token'ın oturumunu iptal eder. Her zaman 204. |
-| `GET /auth/me` | Bearer token sahibinin profili. |
+`POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me`.
+`/memories...` için `Authorization: Bearer <access_token>` gerekir. `/health` herkese açık.
+Dokümantasyon: `http://127.0.0.1:8000/docs`.
 
-Memory endpoint'leri (`/memories...`) `Authorization: Bearer <access_token>` ister.
-`X-User-Id` artık hiçbir şekilde kimlik sayılmaz. `/health` herkese açıktır.
+Şifreler Argon2id; refresh token veritabanında yalnızca hash. Sınırlar: hız sınırı yok,
+çıkıştan sonra access token süresi bitene kadar geçerli, 409 e-postanın kayıtlı olduğunu
+belli eder, e-posta doğrulama ve şifre sıfırlama yok.
 
-Hızlı deneme (PowerShell). Şifre komut geçmişine yazılır, geçici bir şifre kullan:
+## MCP sunucusu (Claude Desktop)
+
+`mcp_server/` backend'e HTTP ile bağlanan yerel stdio sunucusudur; veritabanına erişmez.
+Tek araç: `search_memory(query, limit=5, en çok 10)`.
+
+- Çıktı: `count`, `truncated`, `note`, `results[]` (`content`, `type`, `status`,
+  `confidence`, `last_observed_at`, `sources[]`).
+- Yalnızca `CONFIRMED` anılar döner.
+- Arama anlamsal değil: önce sorgunun tamamı, sonra en fazla 5 anahtar kelime
+  (her biri en yeni 50 eşleşme).
+- Dönen metin Claude'a, yani Anthropic'e gider.
+- Backend adresi: `AXIOM_BASE_URL` (varsayılan `http://127.0.0.1:8000`).
+
+### Giriş
+
+Backend çalışırken `/docs` sayfasından hesap aç, sonra:
 
 ```
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/auth/register -ContentType "application/json" -Body '{"email":"deneme@example.com","password":"GECICI_SIFRE_10+"}'
-$t = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/auth/login -ContentType "application/json" -Body '{"email":"deneme@example.com","password":"GECICI_SIFRE_10+"}'
-Invoke-RestMethod -Uri http://127.0.0.1:8000/memories -Headers @{ Authorization = "Bearer $($t.access_token)" }
+python run_mcp.py login
+python run_mcp.py status
 ```
 
-Etkileşimli dokümantasyon: `http://127.0.0.1:8000/docs` ("Authorize" ile token girilebilir).
+Şifre saklanmaz. Yalnızca refresh token Windows Kimlik Bilgisi Yöneticisi'ne
+(`axiom-cortex-mcp`) yazılır. Çıkış: `python run_mcp.py logout`.
+Elle sunucu başlatma: `python run_mcp.py serve` (Claude Desktop bunu kendisi yapar).
+Deneme anısı: `python scripts/seed_demo_memory.py`.
 
-### Güvenlik özeti
+### Claude Desktop yapılandırması
 
-- Şifreler Argon2id ile saklanır, loglanmaz, yanıtta dönmez.
-- Access token: JWT, algoritma sabit HS256, issuer ve tür kontrol edilir; token'ın işaret ettiği kullanıcı hâlâ aktif olmalıdır.
-- Refresh token: rastgele opak değer, veritabanında yalnızca SHA-256 hash'i tutulur.
-- 422 yanıtları reddedilen girdiyi geri yazmaz.
+Settings > Developer > Edit Config. Varsa diğer ayarları koru:
 
-### Bilinen sınırlar
+```json
+{
+  "mcpServers": {
+    "axiom-cortex": {
+      "command": "C:\\dev\\axiomcortex\\backend\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\dev\\axiomcortex\\backend\\run_mcp.py"]
+    }
+  }
+}
+```
 
-- Giriş denemelerinde hız sınırı yok.
-- Çıkış yapılan oturumun access token'ı süresi bitene kadar (en fazla 15 dk) geçerli kalır.
-- `409` yanıtı, bir e-postanın kayıtlı olduğunu belli eder (kullanıcı numaralandırma).
-- E-posta doğrulaması ve şifre sıfırlama yok.
-- Aynı refresh token'ı aynı anda iki istekte kullanmak oturumu kapatır.
+Sistem tepsisinden Claude'dan çık, yeniden aç. Araç listesinde `search_memory` görünmeli.
+
+### Sorun giderme
+
+- Araç görünmüyor: Store/MSIX kurulumu şu dosyayı okuyabilir:
+  `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\claude_desktop_config.json`
+- Sunucu "failed": `%APPDATA%\Claude\logs\mcp-server-axiom-cortex.log`
+- "Not logged in": `python run_mcp.py login`
+- "Cannot reach the backend": uvicorn çalışmıyor.
+- Boş sonuç: `CONFIRMED` anı yok ya da kelimeler içerikte geçmiyor.
+
+- Claude-Data: some installs read %LOCALAPPDATA%/Claude-Data/claude_pzs8sxrjxfjjc/claude_desktop_config.json
 
 ## Test veritabanı
 
-Testler **asla** geliştirme veritabanına bağlanmaz ve `DATABASE_URL`'e geri düşmez.
-`TEST_DATABASE_URL`, ortamdan ya da `backend/.env.test` dosyasından okunur ve şunlar
-doğrulanmazsa oturum, hiçbir bağlantı açılmadan iptal edilir:
-
-- ayarlanmış olmalı,
-- host/port/veritabanı adı geliştirme veritabanıyla aynı olmamalı,
-- veritabanı adı `test` içermeli.
-
-Bir kerelik kurulum (`postgres` kullanıcısıyla `psql` içinde):
+Testler yalnızca `TEST_DATABASE_URL` (ortam ya da `backend/.env.test`) ile çalışır;
+geliştirme veritabanından farklı olmalı ve adı `test` içermeli.
 
 ```
 CREATE ROLE axiomcortex_test LOGIN;
@@ -93,24 +94,7 @@ CREATE ROLE axiomcortex_test LOGIN;
 CREATE DATABASE axiomcortex_test OWNER axiomcortex_test;
 ```
 
-`backend/.env.test`:
-
-```
-TEST_DATABASE_URL=postgresql+psycopg://axiomcortex_test:SIFRE@localhost:5432/axiomcortex_test
-```
-
-Şemayı yalnızca test veritabanına uygulamak için:
-
 ```
 python scripts/migrate_test_db.py
-```
-
-Testler (her koşuda test veritabanındaki tablolar boşaltılır, oturum sonunda
-sızan satır varsa hata verilir; testler rastgele bir `AUTH_SECRET_KEY` kullanır):
-
-```
 pytest -q
 ```
-
-Test veritabanı güncel migration'da değilse oturum bunu söyleyerek iptal olur.
-Yeni migration sonrası `python scripts/migrate_test_db.py` tekrar çalıştırılmalıdır.
