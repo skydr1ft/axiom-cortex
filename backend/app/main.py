@@ -3,6 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.api.routers.auth import router as auth_router
+from app.api.routers.conversations import router as conversations_router
 from app.api.routers.memory import router as memory_router
 from app.api.routers.memory_capture import router as memory_capture_router
 from app.core.auth_settings import get_auth_settings
@@ -29,6 +30,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 app.include_router(auth_router)
 app.include_router(memory_router)
 app.include_router(memory_capture_router)
+app.include_router(conversations_router)
 
 
 @app.get("/health")
