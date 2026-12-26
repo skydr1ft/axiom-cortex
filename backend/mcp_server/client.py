@@ -123,19 +123,36 @@ class AxiomClient:
         self._remember(self._json(response))
 
     def get(self, path: str, params: dict | None = None):
-        """Authenticated GET; retries once with a new token after a 401."""
+        return self._request("GET", path, params=params)
+
+    def post(self, path: str, json: dict | None = None):
+        return self._request("POST", path, json=json)
+
+    def _request(self, method: str, path: str, **kwargs):
+        """Authenticated call; retries once with a new token after a 401."""
         token = self._access_token()
         for attempt in (1, 2):
             response = self._send(
-                "GET", path, params=params,
-                headers={"Authorization": f"Bearer {token}"},
+                method, path,
+                headers={"Authorization": f"Bearer {token}"}, **kwargs,
             )
             if response.status_code != 401 or attempt == 2:
                 break
             token = self._access_token(stale=token)
-        if response.status_code != 200:
-            raise BackendError(f"Backend request failed (HTTP {response.status_code}).")
+        if response.status_code not in (200, 201):
+            raise BackendError(self._error_message(response))
         return self._json(response)
+
+    def _error_message(self, response) -> str:
+        """Pass on the backend's own short explanation for expected refusals."""
+        if response.status_code in (404, 409, 422):
+            try:
+                detail = response.json()["detail"]
+            except (ValueError, KeyError, TypeError):
+                detail = None
+            if isinstance(detail, str):
+                return detail[:400]
+        return f"Backend request failed (HTTP {response.status_code})."
 
     def login(self, email: str, password: str) -> None:
         with self._thread_lock, self._file_lock:

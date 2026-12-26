@@ -31,9 +31,9 @@ belli eder, e-posta doğrulama ve şifre sıfırlama yok.
 ## MCP sunucusu (Claude Desktop)
 
 `mcp_server/` backend'e HTTP ile bağlanan yerel stdio sunucusudur; veritabanına erişmez.
-Tek araç: `search_memory(query, limit=5, en çok 10)`.
+Araçlar aşağıda "Anı kaydetme ve inceleme" bölümünde.
 
-- Çıktı: `count`, `truncated`, `note`, `results[]` (`content`, `type`, `status`,
+- `search_memory(query, limit=5, en çok 10)` çıktısı: `count`, `truncated`, `note`, `results[]` (`id`, `content`, `type`, `status`,
   `confidence`, `last_observed_at`, `sources[]`).
 - Yalnızca `CONFIRMED` anılar döner.
 - Arama anlamsal değil: önce sorgunun tamamı, sonra en fazla 5 anahtar kelime
@@ -70,7 +70,7 @@ Settings > Developer > Edit Config. Varsa diğer ayarları koru:
 }
 ```
 
-Sistem tepsisinden Claude'dan çık, yeniden aç. Araç listesinde `search_memory` görünmeli.
+Sistem tepsisinden Claude'dan çık, yeniden aç. Araç listesinde 7 araç görünmeli.
 
 ### Sorun giderme
 
@@ -82,6 +82,58 @@ Sistem tepsisinden Claude'dan çık, yeniden aç. Araç listesinde `search_memor
 - Boş sonuç: `CONFIRMED` anı yok ya da kelimeler içerikte geçmiyor.
 
 - Claude-Data: some installs read %LOCALAPPDATA%/Claude-Data/claude_pzs8sxrjxfjjc/claude_desktop_config.json
+
+## Anı kaydetme ve inceleme
+
+### Yaşam döngüsü
+
+| İşlem | Geçiş | Aramada görünür mü |
+|---|---|---|
+| Kaydet / düzeltme öner | yeni `CANDIDATE` | Hayır |
+| Onayla | `CANDIDATE` -> `CONFIRMED` (düzeltmeyse eskisi `SUPERSEDED`) | Evet |
+| Reddet | `CANDIDATE` -> `ARCHIVED` | Hayır |
+| Unut | `CONFIRMED`/`CANDIDATE` -> `ARCHIVED` | Hayır |
+
+**Unutmak silmek değildir.** Kayıt ve geçmişi veritabanında kalır (`GET /memories`
+ile hâlâ görülebilir), yalnızca kullanılmaz. Kalıcı silme özelliği yoktur.
+
+### MCP araçları ve API
+
+| Araç | Girdi | API |
+|---|---|---|
+| `create_memory` | `content` (1-1000), `category?`, `context?` | `POST /memories` |
+| `list_memory_candidates` | `limit?` (10, en çok 20) | `GET /memory-candidates` |
+| `confirm_memory` | `memory_id`, `resolve_conflict?` | `POST /memories/{id}/confirm` |
+| `reject_memory` | `memory_id` | `POST /memories/{id}/reject` |
+| `propose_memory_update` | `memory_id`, `proposed_content`, `reason?` | `POST /memories/{id}/update-proposals` |
+| `forget_memory` | `memory_id` | `POST /memories/{id}/forget` |
+
+Yazma yanıtı: `memory` (`id`, `content`, `type`, `status`, `confidence`,
+`created_at`, `update_of_id`), `message`, `related_confirmed`. Aday listesi ayrıca
+`replaces`, `stale`, `conflicts_with`, `related`, `context`, `provider` içerir.
+Durum hataları 409, bulunamayan ya da başkasına ait kayıt 404, geçersiz ya da
+gizli bilgi içeren metin 422 döner.
+
+### Örnek (Claude Desktop)
+
+1. "Şunu hatırla: kahveyi sütsüz içerim." -> aday oluşur.
+2. "Bekleyen anılarımı listele." -> "Onaylıyorum." -> aranabilir olur.
+3. "Artık sütlü içiyorum, düzelt." -> öneri oluşur; onaylayınca eskisi `SUPERSEDED`.
+4. "Kahve bilgisini unut." -> arşivlenir.
+
+### Çakışma
+
+Yalnızca kesin durum çakışma sayılır: aynı anıyı değiştiren iki veya daha fazla
+bekleyen öneri. Onay için kullanıcının seçim yapması gerekir (`resolve_conflict=true`);
+diğer öneriler reddedilir. Farklı içerikli anılar kendiliğinden çelişki sayılmaz;
+`related` listesi yalnızca kelime benzerliği ipucudur.
+
+### Sınırlar
+
+- Gizli bilgi filtresi kalıp eşleştirmesidir, her sırrı yakalayamaz.
+- `provider`/`capture_method` istemcinin beyanıdır. Konuşma/mesaj kimliği saklanmaz.
+- Onay kararı Claude üzerinden verilir: `confirm_memory` ve `forget_memory` için
+  Claude Desktop'ta "her zaman izin ver" seçme.
 
 ## Test veritabanı
 

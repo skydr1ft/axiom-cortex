@@ -68,6 +68,13 @@ class Memory(Base):
         nullable=True,
     )
 
+    # Set on a CANDIDATE that proposes replacing another memory (TASK 22).
+    update_of_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("memories.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

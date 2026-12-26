@@ -1,7 +1,8 @@
-"""The MCP server: exactly one read-only tool, search_memory."""
+"""The MCP server: memory search plus explicit capture and review tools."""
 
 from __future__ import annotations
 
+import uuid
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
@@ -12,32 +13,106 @@ from pydantic import Field
 from mcp_server import search
 from mcp_server.errors import AxiomError
 
+_PROVENANCE = {"provider": "claude", "capture_method": "mcp"}
+Text = Annotated[str, Field(min_length=1, max_length=1000)]
+Note = Annotated[str | None, Field(max_length=500)]
+Category = Annotated[
+    str | None,
+    Field(pattern="^(FACT|PREFERENCE|SKILL|PROJECT|GOAL|RELATIONSHIP|CONTEXT|EVENT|CONSTRAINT)$"),
+]
+
 
 def build_server(client_factory) -> MCPServer:
     """client_factory is called lazily, so listing tools needs no credentials."""
     server = MCPServer("axiom-cortex", log_level="WARNING")
     cache: list = []
 
-    @server.tool(
-        name="search_memory",
-        description=(
-            "Search the signed-in user's saved memories (facts, preferences, "
-            "projects, skills) in Axiom Cortex. Use short keywords. Only "
-            "confirmed memories are returned."
-        ),
-        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+    def run(action):
+        try:
+            if not cache:
+                cache.append(client_factory())
+            return action(cache[0])
+        except (AxiomError, ValueError) as exc:
+            raise ToolError(str(exc)) from None
+        except Exception:
+            raise ToolError("The memory operation failed unexpectedly.") from None
+
+    def tool(name: str, description: str, *, read_only=False, destructive=False):
+        return server.tool(
+            name=name,
+            description=description,
+            annotations=ToolAnnotations(
+                read_only_hint=read_only,
+                destructive_hint=destructive,
+                open_world_hint=False,
+            ),
+        )
+
+    @tool(
+        "search_memory",
+        "Search the signed-in user's saved memories in Axiom Cortex. Use short "
+        "keywords. Only confirmed memories are returned.",
+        read_only=True,
     )
     def search_memory(
         query: Annotated[str, Field(min_length=1, max_length=search.MAX_QUERY_CHARS)],
         limit: Annotated[int, Field(ge=1, le=search.MAX_LIMIT)] = search.DEFAULT_LIMIT,
     ) -> dict[str, Any]:
-        try:
-            if not cache:
-                cache.append(client_factory())
-            return search.search_memory(cache[0], query, limit)
-        except (AxiomError, ValueError) as exc:
-            raise ToolError(str(exc)) from None
-        except Exception:
-            raise ToolError("search_memory failed unexpectedly.") from None
+        return run(lambda c: search.search_memory(c, query, limit))
+
+    @tool(
+        "create_memory",
+        "Save one memory, ONLY when the user clearly asks to remember or save "
+        "something. It becomes a candidate that the user must approve. Never save "
+        "passwords, keys, tokens or recovery codes.",
+    )
+    def create_memory(content: Text, category: Category = None,
+                      context: Note = None) -> dict[str, Any]:
+        body = {"content": content, "category": category, "context": context, **_PROVENANCE}
+        return run(lambda c: c.post("/memories", json=body))
+
+    @tool(
+        "list_memory_candidates",
+        "List memories waiting for the user's review, with corrections and conflicts.",
+        read_only=True,
+    )
+    def list_memory_candidates(
+        limit: Annotated[int, Field(ge=1, le=20)] = 10,
+    ) -> dict[str, Any]:
+        return run(lambda c: c.get("/memory-candidates", params={"limit": limit}))
+
+    @tool(
+        "confirm_memory",
+        "Approve a candidate. Call ONLY after the user explicitly approves this "
+        "specific memory. Set resolve_conflict only after the user chose between "
+        "conflicting proposals.",
+    )
+    def confirm_memory(memory_id: uuid.UUID,
+                       resolve_conflict: bool = False) -> dict[str, Any]:
+        body = {"resolve_conflict": resolve_conflict}
+        return run(lambda c: c.post(f"/memories/{memory_id}/confirm", json=body))
+
+    @tool("reject_memory", "Reject a candidate, at the user's request.", destructive=True)
+    def reject_memory(memory_id: uuid.UUID) -> dict[str, Any]:
+        return run(lambda c: c.post(f"/memories/{memory_id}/reject"))
+
+    @tool(
+        "propose_memory_update",
+        "Propose a correction to a confirmed memory (find its id with search_memory). "
+        "The original stays until the user confirms the correction.",
+    )
+    def propose_memory_update(memory_id: uuid.UUID, proposed_content: Text,
+                              reason: Note = None) -> dict[str, Any]:
+        body = {"proposed_content": proposed_content, "reason": reason, **_PROVENANCE}
+        return run(lambda c: c.post(f"/memories/{memory_id}/update-proposals", json=body))
+
+    @tool(
+        "forget_memory",
+        "Stop using a memory, only when the user asks. It is archived, NOT "
+        "permanently erased; tell the user that.",
+        destructive=True,
+    )
+    def forget_memory(memory_id: uuid.UUID) -> dict[str, Any]:
+        return run(lambda c: c.post(f"/memories/{memory_id}/forget"))
 
     return server

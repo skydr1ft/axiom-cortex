@@ -43,6 +43,9 @@ class MemorySource(Base):
         ForeignKey("conversations.id", ondelete="CASCADE"),
         nullable=True,
     )
+    # Who/how the memory was captured, as declared by the client (TASK 22).
+    provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    capture_method: Mapped[str | None] = mapped_column(String(50), nullable=True)
     extraction_confidence: Mapped[float] = mapped_column(Float, nullable=False)
     observed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False

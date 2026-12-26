@@ -28,7 +28,7 @@ def call(server, arguments):
     return anyio.run(run)
 
 
-def test_stdio_server_starts_and_exposes_only_search_memory(tmp_path):
+def test_stdio_server_starts_and_exposes_the_memory_tools(tmp_path):
     params = StdioServerParameters(
         command=sys.executable, args=[str(BACKEND_DIR / "run_mcp.py")], cwd=str(tmp_path)
     )
@@ -38,9 +38,15 @@ def test_stdio_server_starts_and_exposes_only_search_memory(tmp_path):
             async with Client(stdio_client(params)) as mcp:
                 return (await mcp.list_tools()).tools
 
-    tools = anyio.run(run)
-    assert [t.name for t in tools] == ["search_memory"]
-    schema = tools[0].input_schema
+    tools = {t.name: t for t in anyio.run(run)}
+    assert set(tools) == {
+        "search_memory", "create_memory", "list_memory_candidates", "confirm_memory",
+        "reject_memory", "propose_memory_update", "forget_memory",
+    }
+    for tool in tools.values():
+        assert "user_id" not in tool.input_schema["properties"]
+    assert tools["forget_memory"].annotations.destructive_hint is True
+    schema = tools["search_memory"].input_schema
     assert set(schema["properties"]) == {"query", "limit"}
     assert schema["required"] == ["query"]
     assert schema["properties"]["limit"]["maximum"] == 10
@@ -54,7 +60,7 @@ def test_tool_returns_only_needed_fields():
     payload = result.structured_content
     assert payload["count"] == 1
     assert set(payload["results"][0]) == {
-        "content", "type", "status", "confidence", "last_observed_at", "sources"
+        "id", "content", "type", "status", "confidence", "last_observed_at", "sources"
     }
     text = json.dumps(payload)
     for hidden in ("secret-user-id", "do-not-expose", "private", "secret-1"):

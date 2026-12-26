@@ -98,6 +98,7 @@ def search_memory(client, query: str, limit: int = DEFAULT_LIMIT) -> dict:
         if len(content) > MAX_CONTENT_CHARS:
             content, truncated = content[:MAX_CONTENT_CHARS] + "…", True
         entry = {
+            "id": memory["id"],  # needed to correct or forget it
             "content": content,
             "type": memory["type"],
             "status": memory["status"],
