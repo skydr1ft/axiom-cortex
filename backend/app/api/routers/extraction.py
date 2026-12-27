@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -33,6 +34,8 @@ class ExtractedMemoryRequest(BaseModel):
     context: _Note | None = None
     provider: _Label | None = None
     capture_method: _Label = "api"
+    changes_on: date | None = None
+    then_content: _Content | None = None
 
 
 @router.post(
@@ -49,12 +52,13 @@ def propose_memory(
     db: Session = Depends(get_db),
 ):
     try:
-        memory = extraction_service.propose_from_conversation(
+        memory, known = extraction_service.propose_from_conversation(
             db, user_id, conversation_id,
             content=body.content, message_ids=body.message_ids,
             category=body.category.value if body.category else None,
             context=body.context, provider=body.provider,
             capture_method=body.capture_method,
+            changes_on=body.changes_on, then_content=body.then_content,
         )
         db.commit()
     except ConversationNotFound:
@@ -71,5 +75,8 @@ def propose_memory(
         raise
     return MemoryActionResponse(
         memory=MemorySummary.model_validate(memory),
-        message="Saved as a candidate. The user must confirm it.",
+        message=(
+            "Already known; the new evidence was recorded."
+            if known else "Saved as a candidate. The user must confirm it."
+        ),
     )

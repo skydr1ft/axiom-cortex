@@ -135,6 +135,18 @@ diğer öneriler reddedilir. Farklı içerikli anılar kendiliğinden çelişki 
 - Onay kararı Claude üzerinden verilir: `confirm_memory` ve `forget_memory` için
   Claude Desktop'ta "her zaman izin ver" seçme.
 
+## Güven puanı ve süreli bilgiler
+
+Sohbetten çıkarılan 0.60, "hatırla" denilen 0.80, onaylanan 0.95; aynı bilgi başka
+bir sohbette tekrar geçerse +0.10 (en çok 0.99). Puan zamanla düşmez. Her değişiklik
+geçmişe yazılır.
+
+Bir anıya `changes_on` + `then_content` verilebilir. Tarih geçince, sıradaki
+`search_memory` çağrısında (`POST /memory-maintenance`) eski anı `SUPERSEDED` olur,
+yenisi 0.50 puanla ve `estimated` işaretiyle eklenir. Doğruysa `confirm_memory`,
+yanlışsa `propose_memory_update` kullanılır. Bekleyen düzeltme varsa değişiklik
+uygulanmaz. Sınır: ayrı bir anı olarak söylenen çelişkili bilgi planı iptal etmez.
+
 ## Test veritabanı
 
 Testler yalnızca `TEST_DATABASE_URL` (ortam ya da `backend/.env.test`) ile çalışır;

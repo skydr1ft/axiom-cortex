@@ -75,6 +75,11 @@ class Memory(Base):
         nullable=True,
         index=True,
     )
+    # Time plan (TASK 25): on review_after the memory becomes expected_content.
+    review_after: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    expected_content: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
@@ -54,6 +55,19 @@ def _page(client, conversation_id, offset: int) -> dict:
     }
 
 
+_PLAN_HELP = (
+    " If the fact will predictably stop being true (e.g. started a 4-year "
+    "school), also set changes_on (date it changes) and then_content (the new "
+    "fact), computed from when it started. Otherwise leave both empty."
+)
+
+
+def _plan(changes_on: date | None, then_content: str | None) -> dict:
+    if changes_on is None or then_content is None:
+        return {}
+    return {"changes_on": changes_on.isoformat(), "then_content": then_content}
+
+
 def build_server(client_factory) -> MCPServer:
     """client_factory is called lazily, so listing tools needs no credentials."""
     server = MCPServer("axiom-cortex", log_level="WARNING")
@@ -96,11 +110,14 @@ def build_server(client_factory) -> MCPServer:
         "create_memory",
         "Save one memory, ONLY when the user clearly asks to remember or save "
         "something. It becomes a candidate that the user must approve. Never save "
-        "passwords, keys, tokens or recovery codes.",
+        "passwords, keys, tokens or recovery codes. If it changes something "
+        "already saved, use propose_memory_update instead." + _PLAN_HELP,
     )
     def create_memory(content: Text, category: Category = None,
-                      context: Note = None) -> dict[str, Any]:
-        body = {"content": content, "category": category, "context": context, **_PROVENANCE}
+                      context: Note = None, changes_on: date | None = None,
+                      then_content: str | None = None) -> dict[str, Any]:
+        body = {"content": content, "category": category, "context": context,
+                **_plan(changes_on, then_content), **_PROVENANCE}
         return run(lambda c: c.post("/memories", json=body))
 
     @tool(
@@ -131,11 +148,13 @@ def build_server(client_factory) -> MCPServer:
     @tool(
         "propose_memory_update",
         "Propose a correction to a confirmed memory (find its id with search_memory). "
-        "The original stays until the user confirms the correction.",
+        "The original stays until the user confirms the correction." + _PLAN_HELP,
     )
     def propose_memory_update(memory_id: uuid.UUID, proposed_content: Text,
-                              reason: Note = None) -> dict[str, Any]:
-        body = {"proposed_content": proposed_content, "reason": reason, **_PROVENANCE}
+                              reason: Note = None, changes_on: date | None = None,
+                              then_content: str | None = None) -> dict[str, Any]:
+        body = {"proposed_content": proposed_content, "reason": reason,
+                **_plan(changes_on, then_content), **_PROVENANCE}
         return run(lambda c: c.post(f"/memories/{memory_id}/update-proposals", json=body))
 
     @tool(
@@ -188,7 +207,8 @@ def build_server(client_factory) -> MCPServer:
         "propose_memory_from_conversation",
         "Propose ONE durable fact about the user found in a stored conversation, "
         "with the ids of the messages that state it. Only what the user said about "
-        "themselves; never guesses or secrets. It becomes a candidate for review.",
+        "themselves; never guesses or secrets. It becomes a candidate for review. "
+        "A fact already saved gets this conversation as extra evidence." + _PLAN_HELP,
     )
     def propose_memory_from_conversation(
         conversation_id: uuid.UUID,
@@ -196,9 +216,12 @@ def build_server(client_factory) -> MCPServer:
         message_ids: Annotated[list[uuid.UUID], Field(min_length=1, max_length=20)],
         category: Category = None,
         context: Note = None,
+        changes_on: date | None = None,
+        then_content: str | None = None,
     ) -> dict[str, Any]:
         body = {"content": content, "message_ids": [str(i) for i in message_ids],
-                "category": category, "context": context, **_PROVENANCE}
+                "category": category, "context": context,
+                **_plan(changes_on, then_content), **_PROVENANCE}
         return run(lambda c: c.post(
             f"/conversations/{conversation_id}/memory-candidates", json=body))
 

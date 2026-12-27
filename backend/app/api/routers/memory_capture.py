@@ -23,6 +23,7 @@ from app.schemas.memory_capture import (
     MemoryActionResponse,
     UpdateProposalRequest,
 )
+from app.services import evolution_service
 from app.services import memory_capture_service as capture
 
 router = APIRouter(
@@ -70,9 +71,21 @@ def create_memory(
             category=body.category.value if body.category else None,
             context=body.context, provider=body.provider,
             capture_method=body.capture_method,
+            changes_on=body.changes_on, then_content=body.then_content,
         )
         related = capture.related_confirmed(db, user_id, memory)
     return _result(memory, "Saved as a candidate. It is not searchable until confirmed.", related)
+
+
+@router.post("/memory-maintenance")
+def apply_time_plans(
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    """Updates this user's memories whose planned change date has passed."""
+    with _transaction(db):
+        updated = evolution_service.apply_due(db, user_id)
+    return {"updated": updated}
 
 
 @router.get("/memory-candidates", response_model=CandidateListResponse)
@@ -129,6 +142,7 @@ def propose_update(
             db, user_id, memory_id, proposed_content=body.proposed_content,
             reason=body.reason, provider=body.provider,
             capture_method=body.capture_method,
+            changes_on=body.changes_on, then_content=body.then_content,
         )
     return _result(memory, "Correction saved as a candidate. The original is unchanged.")
 

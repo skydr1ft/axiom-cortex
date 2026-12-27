@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 
-from mcp_server.errors import BackendError
+from mcp_server.errors import AxiomError, BackendError
 
 ELIGIBLE_STATUS = "CONFIRMED"
 DEFAULT_LIMIT = 5
@@ -74,6 +74,11 @@ def search_memory(client, query: str, limit: int = DEFAULT_LIMIT) -> dict:
     if not 1 <= limit <= MAX_LIMIT:
         raise ValueError(f"limit must be between 1 and {MAX_LIMIT}")
 
+    try:  # apply time-based updates that are due; searching works without it
+        client.post("/memory-maintenance")
+    except AxiomError:
+        pass
+
     found: dict[str, dict] = {}
     score: dict[str, int] = {}
 
@@ -106,6 +111,8 @@ def search_memory(client, query: str, limit: int = DEFAULT_LIMIT) -> dict:
             "last_observed_at": memory["last_observed_at"],
             "sources": _sources(client, memory["id"]),
         }
+        if (memory.get("structured_data") or {}).get("estimated"):
+            entry["estimated"] = True  # assumed from elapsed time, not stated
         if len(json.dumps(results + [entry], ensure_ascii=False)) > MAX_RESPONSE_CHARS:
             truncated = True
             break

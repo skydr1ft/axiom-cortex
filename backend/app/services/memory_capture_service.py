@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -34,6 +34,7 @@ from app.models.memory_lifecycle import (
     MemoryType,
     validate_pagination,
 )
+from app.services import evolution_service as evolution
 from app.services.memory_query_service import search_memories
 from app.services.memory_service import (
     archive_memory,
@@ -236,8 +237,11 @@ def create_candidate(
     context: str | None = None,
     provider: str | None = None,
     capture_method: str = "api",
+    changes_on: date | None = None,
+    then_content: str | None = None,
 ) -> Memory:
     content, context = _clean(content), _clean(context)
+    then_content = _clean(then_content)
     if not content:
         raise CaptureError("Content must not be empty.")
     duplicate = _find_duplicate(db, user_id, content)
@@ -245,10 +249,13 @@ def create_candidate(
         raise CaptureError(
             f"Already saved as memory {duplicate.id} ({duplicate.status})."
         )
-    return _new_candidate(
+    memory = _new_candidate(
         db, user_id, content=content, type=category or MemoryType.FACT.value,
         note={"context": context}, provider=provider, capture_method=capture_method,
     )
+    evolution.set_plan(memory, changes_on, then_content)
+    db.flush()
+    return memory
 
 
 def propose_update(
@@ -260,8 +267,11 @@ def propose_update(
     reason: str | None = None,
     provider: str | None = None,
     capture_method: str = "api",
+    changes_on: date | None = None,
+    then_content: str | None = None,
 ) -> Memory:
     content, reason = _clean(proposed_content), _clean(reason)
+    then_content = _clean(then_content)
     original = _locked(db, user_id, memory_id)  # also serializes proposals
     if original.status != MemoryStatus.CONFIRMED.value:
         raise CaptureError(
@@ -279,6 +289,7 @@ def propose_update(
         note={"reason": reason}, provider=provider, capture_method=capture_method,
     )
     proposal.update_of_id = original.id
+    evolution.set_plan(proposal, changes_on, then_content)
     db.flush()
 
     proposals = _pending_proposals(db, original.id)
@@ -350,6 +361,13 @@ def confirm(
     resolve_conflict: bool = False,
 ) -> Memory:
     memory, original = _locked_with_original(db, user_id, memory_id)
+    if memory.status == MemoryStatus.CONFIRMED.value and evolution.is_estimated(memory):
+        # The user says the time-based estimate is right.
+        evolution.clear_estimate(memory)
+        evolution.set_confidence(db, memory, evolution.USER_CONFIRMED, "user_confirmed")
+        memory.last_confirmed_at = datetime.now(timezone.utc)
+        db.flush()
+        return memory
     if memory.status != MemoryStatus.CANDIDATE.value:
         raise CaptureError(f"Only candidates can be confirmed (this one is {memory.status}).")
 
@@ -373,6 +391,9 @@ def confirm(
 
     transition_memory_status(db, memory, MemoryStatus.CONFIRMED.value)
     memory.last_confirmed_at = datetime.now(timezone.utc)
+    evolution.set_confidence(
+        db, memory, max(memory.confidence, evolution.USER_CONFIRMED), "user_confirmed"
+    )
     if original is not None:
         supersede_memory(db, original, memory)
         for other in competing:

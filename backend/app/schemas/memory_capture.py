@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -25,6 +25,8 @@ class CreateMemoryRequest(_Body):
     context: Note | None = None
     provider: Label | None = None
     capture_method: Label = "api"
+    changes_on: date | None = None
+    then_content: Content | None = None
 
 
 class UpdateProposalRequest(_Body):
@@ -32,6 +34,8 @@ class UpdateProposalRequest(_Body):
     reason: Note | None = None
     provider: Label | None = None
     capture_method: Label = "api"
+    changes_on: date | None = None
+    then_content: Content | None = None
 
 
 class ConfirmRequest(_Body):
