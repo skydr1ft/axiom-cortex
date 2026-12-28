@@ -40,6 +40,11 @@ class UpdateProposalRequest(_Body):
 
 class ConfirmRequest(_Body):
     resolve_conflict: bool = Field(default=False, strict=True)
+    keep_both: bool = Field(default=False, strict=True)
+
+
+class ConflictRequest(_Body):
+    memory_id: uuid.UUID
 
 
 class MemorySummary(BaseModel):

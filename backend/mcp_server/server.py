@@ -62,6 +62,13 @@ _PLAN_HELP = (
 )
 
 
+_CONFLICT_HELP = (
+    " The result lists related_confirmed memories. If one of them cannot be true "
+    "at the same time as the new one, call flag_conflict and tell the user that "
+    "confirming will replace it."
+)
+
+
 def _plan(changes_on: date | None, then_content: str | None) -> dict:
     if changes_on is None or then_content is None:
         return {}
@@ -111,7 +118,7 @@ def build_server(client_factory) -> MCPServer:
         "Save one memory, ONLY when the user clearly asks to remember or save "
         "something. It becomes a candidate that the user must approve. Never save "
         "passwords, keys, tokens or recovery codes. If it changes something "
-        "already saved, use propose_memory_update instead." + _PLAN_HELP,
+        "already saved, use propose_memory_update instead." + _PLAN_HELP + _CONFLICT_HELP,
     )
     def create_memory(content: Text, category: Category = None,
                       context: Note = None, changes_on: date | None = None,
@@ -134,12 +141,22 @@ def build_server(client_factory) -> MCPServer:
         "confirm_memory",
         "Approve a candidate. Call ONLY after the user explicitly approves this "
         "specific memory. Set resolve_conflict only after the user chose between "
-        "conflicting proposals.",
+        "conflicting proposals, and keep_both only if the user says the old and "
+        "new memory are both true.",
     )
-    def confirm_memory(memory_id: uuid.UUID,
-                       resolve_conflict: bool = False) -> dict[str, Any]:
-        body = {"resolve_conflict": resolve_conflict}
+    def confirm_memory(memory_id: uuid.UUID, resolve_conflict: bool = False,
+                       keep_both: bool = False) -> dict[str, Any]:
+        body = {"resolve_conflict": resolve_conflict, "keep_both": keep_both}
         return run(lambda c: c.post(f"/memories/{memory_id}/confirm", json=body))
+
+    @tool(
+        "flag_conflict",
+        "Record that a pending candidate contradicts a confirmed memory. Nothing "
+        "changes until the user confirms the candidate.",
+    )
+    def flag_conflict(candidate_id: uuid.UUID, memory_id: uuid.UUID) -> dict[str, Any]:
+        body = {"memory_id": str(memory_id)}
+        return run(lambda c: c.post(f"/memories/{candidate_id}/conflicts", json=body))
 
     @tool("reject_memory", "Reject a candidate, at the user's request.", destructive=True)
     def reject_memory(memory_id: uuid.UUID) -> dict[str, Any]:
@@ -208,7 +225,8 @@ def build_server(client_factory) -> MCPServer:
         "Propose ONE durable fact about the user found in a stored conversation, "
         "with the ids of the messages that state it. Only what the user said about "
         "themselves; never guesses or secrets. It becomes a candidate for review. "
-        "A fact already saved gets this conversation as extra evidence." + _PLAN_HELP,
+        "A fact already saved gets this conversation as extra evidence."
+        + _PLAN_HELP + _CONFLICT_HELP,
     )
     def propose_memory_from_conversation(
         conversation_id: uuid.UUID,

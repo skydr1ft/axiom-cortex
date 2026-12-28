@@ -18,6 +18,7 @@ from app.core.database import get_db
 from app.models.memory_lifecycle import MemoryDomainError, MemoryNotFound
 from app.schemas.memory_capture import (
     CandidateListResponse,
+    ConflictRequest,
     ConfirmRequest,
     CreateMemoryRequest,
     MemoryActionResponse,
@@ -111,8 +112,21 @@ def confirm_memory(
         memory = capture.confirm(
             db, user_id, memory_id,
             resolve_conflict=bool(body and body.resolve_conflict),
+            keep_both=bool(body and body.keep_both),
         )
     return _result(memory, "Confirmed. It is now searchable.")
+
+
+@router.post("/memories/{memory_id}/conflicts", response_model=MemoryActionResponse)
+def flag_conflict(
+    memory_id: uuid.UUID,
+    body: ConflictRequest,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    with _transaction(db):
+        memory = capture.link_conflict(db, user_id, memory_id, body.memory_id)
+    return _result(memory, "Conflict recorded. Confirming this candidate replaces the old memory.")
 
 
 @router.post("/memories/{memory_id}/reject", response_model=MemoryActionResponse)

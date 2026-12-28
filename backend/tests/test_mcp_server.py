@@ -43,7 +43,7 @@ def test_stdio_server_starts_and_exposes_the_memory_tools(tmp_path):
         "search_memory", "create_memory", "list_memory_candidates", "confirm_memory",
         "reject_memory", "propose_memory_update", "forget_memory",
         "save_conversation", "list_conversations", "read_conversation",
-        "propose_memory_from_conversation",
+        "propose_memory_from_conversation", "flag_conflict",
     }
     for tool in tools.values():
         assert "user_id" not in tool.input_schema["properties"]

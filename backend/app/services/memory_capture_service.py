@@ -215,17 +215,23 @@ def _new_candidate(
 
 
 def related_confirmed(db: Session, user_id: uuid.UUID, memory: Memory) -> list[Memory]:
-    """Word-overlap hints for the reviewer. These are NOT conflicts."""
-    words = sorted({w for w in re.findall(r"\w+", memory.content) if len(w) >= 4},
-                   key=len, reverse=True)[:5]
+    """
+    Word-stem overlap hints for the reviewer. These are NOT conflicts; the
+    user's AI reads them and decides whether to flag one.
+    """
+    stems = sorted(
+        {w[:4] for w in re.findall(r"\w+", memory.content.lower())
+         if len(w) >= 4 and w not in ("user", "kullanıcı")},
+        key=lambda x: (-len(x), x),
+    )[:8]
     found: dict[uuid.UUID, Memory] = {}
-    for word in words:
+    for stem in stems:
         for other in search_memories(
-            db, user_id, query=word, status=MemoryStatus.CONFIRMED.value, limit=5
+            db, user_id, query=stem, status=MemoryStatus.CONFIRMED.value, limit=5
         ):
             if other.id != memory.id:
                 found.setdefault(other.id, other)
-    return list(found.values())[:5]
+    return list(found.values())[:8]
 
 
 def create_candidate(
@@ -292,6 +298,12 @@ def propose_update(
     evolution.set_plan(proposal, changes_on, then_content)
     db.flush()
 
+    _group_competing(db, user_id, original)
+    return proposal
+
+
+def _group_competing(db: Session, user_id: uuid.UUID, original: Memory) -> None:
+    """Two or more pending replacements of one memory form a conflict group."""
     proposals = _pending_proposals(db, original.id)
     if len(proposals) > 1:
         group = _open_conflict(db, original.id)
@@ -310,7 +322,27 @@ def propose_update(
             if member.id not in known:
                 db.add(ConflictGroupMember(conflict_group_id=group.id, memory_id=member.id))
         db.flush()
-    return proposal
+
+
+def link_conflict(
+    db: Session, user_id: uuid.UUID, candidate_id: uuid.UUID, memory_id: uuid.UUID
+) -> Memory:
+    """
+    Records that a candidate contradicts a confirmed memory: confirming the
+    candidate will replace it, and its time plan is on hold meanwhile.
+    """
+    original = _locked(db, user_id, memory_id)
+    candidate = _locked(db, user_id, candidate_id)
+    if candidate.id == original.id or candidate.status != MemoryStatus.CANDIDATE.value:
+        raise CaptureError("Only a pending candidate can be marked as conflicting.")
+    if original.status != MemoryStatus.CONFIRMED.value:
+        raise CaptureError(f"Only a confirmed memory can be contradicted (this one is {original.status}).")
+    if candidate.update_of_id not in (None, original.id):
+        raise CaptureError("This candidate already replaces another memory.")
+    candidate.update_of_id = original.id
+    db.flush()
+    _group_competing(db, user_id, original)
+    return candidate
 
 
 def list_candidates(db: Session, user_id: uuid.UUID, *, limit: int = 20) -> list[dict]:
@@ -359,6 +391,7 @@ def confirm(
     memory_id: uuid.UUID,
     *,
     resolve_conflict: bool = False,
+    keep_both: bool = False,
 ) -> Memory:
     memory, original = _locked_with_original(db, user_id, memory_id)
     if memory.status == MemoryStatus.CONFIRMED.value and evolution.is_estimated(memory):
@@ -370,6 +403,19 @@ def confirm(
         return memory
     if memory.status != MemoryStatus.CANDIDATE.value:
         raise CaptureError(f"Only candidates can be confirmed (this one is {memory.status}).")
+
+    if original is not None and keep_both:
+        # The user says both are true: nothing is replaced.
+        group = _open_conflict(db, memory.id)
+        memory.update_of_id = None
+        db.flush()
+        if group is not None and len(_pending_proposals(db, original.id)) < 2:
+            _close_conflict(group, ConflictGroupStatus.DISMISSED, "User kept both")
+        db.add(MemoryHistory(
+            memory_id=memory.id, field_changed="conflict_resolution",
+            old_value=str(original.id), new_value="kept_both", change_reason="user_kept_both",
+        ))
+        original = None
 
     group = None
     competing: list[Memory] = []

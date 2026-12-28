@@ -147,6 +147,14 @@ yenisi 0.50 puanla ve `estimated` işaretiyle eklenir. Doğruysa `confirm_memory
 yanlışsa `propose_memory_update` kullanılır. Bekleyen düzeltme varsa değişiklik
 uygulanmaz. Sınır: ayrı bir anı olarak söylenen çelişkili bilgi planı iptal etmez.
 
+## Çelişkiler
+
+Kaydetme ve çıkarma yanıtlarındaki `related_confirmed` listesini kullanıcının yapay
+zekâsı okur; çelişen varsa `flag_conflict` (`POST /memories/{id}/conflicts`) çağırır.
+Aday onaylanınca eski anı `SUPERSEDED` olur; `keep_both=true` ile ikisi de kalır.
+Çelişki beklerken eski anının zamanlanmış güncellemesi uygulanmaz.
+Sınır: ortak kelime kökü olmayan çelişkiler listede çıkmayabilir.
+
 ## Test veritabanı
 
 Testler yalnızca `TEST_DATABASE_URL` (ortam ya da `backend/.env.test`) ile çalışır;

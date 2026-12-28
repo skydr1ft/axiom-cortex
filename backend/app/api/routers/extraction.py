@@ -15,6 +15,7 @@ from app.core.database import get_db
 from app.models.memory_lifecycle import MemoryDomainError, MemoryType
 from app.schemas.memory_capture import MemoryActionResponse, MemorySummary
 from app.services import extraction_service
+from app.services.memory_capture_service import related_confirmed
 from app.services.conversation_service import ConversationNotFound
 from app.services.memory_capture_service import SecretContentError
 
@@ -60,6 +61,7 @@ def propose_memory(
             capture_method=body.capture_method,
             changes_on=body.changes_on, then_content=body.then_content,
         )
+        related = [] if known else related_confirmed(db, user_id, memory)
         db.commit()
     except ConversationNotFound:
         db.rollback()
@@ -75,6 +77,7 @@ def propose_memory(
         raise
     return MemoryActionResponse(
         memory=MemorySummary.model_validate(memory),
+        related_confirmed=[MemorySummary.model_validate(m) for m in related],
         message=(
             "Already known; the new evidence was recorded."
             if known else "Saved as a candidate. The user must confirm it."
